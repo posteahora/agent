@@ -31,11 +31,17 @@ the [`@posteahora/mcp`](https://github.com/posteahora/mcp) package.
 
 ## Workspaces
 
-A Connector URL (and an API key) is **bound to one workspace** — the one active
-when it was generated. So `list_accounts`, `list_posts` and `get_analytics`
-cover **that workspace** only, not everything you own. To work in another
-workspace, generate a connector/key there. Writes are role-gated: a **viewer**
-connector can read but not create, schedule or publish (those return `403`).
+How many workspaces your agent can reach depends on how you connect it:
+
+- **Signing in** at `https://mcp.posteahora.com/mcp` (no token in the URL) lets you
+  tick one or several workspaces. With several, name the one you mean, e.g.
+  *"schedule this in Acme"*; if you don't, the agent asks.
+- **A Connector URL or an API key** is **bound to one workspace** — the one active
+  when it was generated. `list_accounts`, `list_posts` and `get_analytics` cover
+  **that workspace** only. To work in another one, generate a connector/key there.
+
+Writes are role-gated: a **viewer** can read but not create, schedule or publish
+(those return `403`).
 
 ## Skills
 

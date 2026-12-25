@@ -52,12 +52,12 @@ Anything platform-specific beyond that — `platformOptions` and the per-platfor
 caption overrides in `platformCaptions` — is **REST API and MCP only**. The CLI
 does not send those fields.
 
-### TikTok needs `platformOptions`
+### TikTok needs an audience
 
-Omit them entirely and the post falls back to safe defaults —
-`privacyLevel: "SELF_ONLY"` — so it publishes **privately** and nobody sees it.
-Send the object but leave out `privacyLevel` and it fails with
-`Privacy level "undefined"`. Keys are camelCase; snake_case is silently ignored:
+Always set `privacyLevel`. Leave out `platformOptions.tiktok` and the post can
+publish **privately** (`SELF_ONLY`), where nobody sees it; send the object without
+`privacyLevel` and it takes the account's widest audience, usually public. Use
+camelCase keys:
 
 ```json
 {
