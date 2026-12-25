@@ -6,8 +6,13 @@ built with a script, a file the user hands over — becomes a post the same way.
 
 ## The upload flow
 
-The MCP server usually runs remotely and cannot read local files, so uploading
-is a presigned two-step you drive yourself:
+If the media already has a public link (including a Google Drive or Dropbox file
+shared with anyone who has the link), put it in `mediaUrls`: PosteAhora copies it.
+In ChatGPT, pass a file from the conversation (attached or generated) as `file` to
+`media_import_url`, one call per file, and use the `publicUrl` it returns.
+
+For any other file, the MCP server usually runs remotely and cannot read it, so
+uploading is a presigned two-step you drive yourself:
 
 1. **`create_upload_url`** with `filename`, the exact `sizeBytes`, and
    `contentType`. It returns `{ uploadUrl, publicUrl, expiresInSeconds }`.
@@ -21,6 +26,13 @@ is a presigned two-step you drive yourself:
 
 The presigned URL expires in about 5 minutes — call `create_upload_url` and
 upload immediately, one file at a time, rather than minting a batch up front.
+
+`uploadUrl` is on `api.posteahora.com`. If you run in a sandbox with a network
+allowlist (Claude's cloud code execution / Cowork) and the `PUT` is blocked, keep
+the sandbox on and ask the user whether to allow this one host,
+`api.posteahora.com` (Claude: Settings → Capabilities → code execution network
+access), then retry. If they decline, use a public link instead. Don't fall back to base64-encoding a whole carousel through
+`upload_media_inline` — it is for one small image at most.
 
 `upload_media` (server-side path) only works when the MCP server can actually
 read the file. From a hosted connector it can't — use `create_upload_url`.
@@ -59,15 +71,19 @@ These are the constraints PosteAhora enforces (`PLATFORM_CONFIG`).
 | | reel (Video) | 1 video, 9:16 |
 | YouTube | video | 1 video, 16:9 |
 | | reel (Short) | 1 video, 9:16 |
-| | post (Community) | up to 20 images |
 | X (Twitter) | post | up to 4 images **or** 1 video |
 | Facebook | post | up to 10 images/videos |
 | | reel | 1 video, 9:16, 3–90s |
 | LinkedIn | post | up to 20 images **or** 1 video — never both |
 | Threads | post | up to 20 images/videos |
 | Bluesky | post | up to 4 images (no video) |
+| Mastodon | post | up to 4 images/videos |
 | Discord | message | up to 10 images/videos |
+| Telegram | post | up to 10 images/videos (sent as one album) |
 | Pinterest | pin | 1 image, 2–5 images (carousel), **or** 1 video — a board is required |
+| Tumblr | post | up to 10 images (no video) |
+| WordPress | post | 1 featured image |
+| Dev.to | article | cover image + inline images, up to 10 |
 | Google Business | local post | 1 image, no video — JPG/PNG, ≥250px short edge, ≤5 MB |
 
 Accepted formats: JPEG, PNG, WebP, GIF, MP4, MOV, WebM, M4V. Upload cap 500 MB.
@@ -81,14 +97,14 @@ reels/stories/TikTok), **1920×1080** (16:9 for YouTube).
 - **TikTok photos must be JPEG.** A PNG fails with `file_format_check_failed`.
   Convert before uploading.
 - **TikTok verifies URL ownership** — its media has to be served from
-  `cdn.posteahora.com`, i.e. it must go through `create_upload_url`. Your own
-  CDN will be rejected.
+  `cdn.posteahora.com`. Uploaded files are; a public link is copied there when you
+  create the post.
 - **Pass `mediaType` explicitly** (`"image"` or `"video"`). It decides TikTok's
   photo vs video endpoint; guessing from the file extension is the fallback, not
   the plan.
 - **Use `postType: "reel"`** for vertical video on Instagram and Facebook —
   otherwise it goes out as a feed video.
-- **Facebook rejects some third-party image hosts.** Media uploaded through
-  PosteAhora always works; an arbitrary external URL may not.
+- **A link has to be public.** A page that needs a login, or a Drive/Dropbox link
+  that isn't shared with everyone, can't be copied and the call is refused.
 - **Check what actually rendered.** After a carousel upload, confirm every URL
   returns HTTP 200 before scheduling — a broken slide publishes as a blank frame.

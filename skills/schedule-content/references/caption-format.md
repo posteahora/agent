@@ -44,7 +44,9 @@ on it alone.
 3. **No Markdown.** Social platforms render it verbatim: `**bold**` shows the
    asterisks, `- item` shows the dash, `#Heading` becomes a hashtag, and
    `[text](url)` shows the brackets. Use emoji or numbers for bullets and plain
-   text for emphasis. (Discord is the one exception — it does render Markdown.)
+   text for emphasis. (Discord and Dev.to are the exceptions — they render it.
+   Telegram can render it too, but PosteAhora sends Telegram captions with no
+   parse_mode, so markup ships literally there as well.)
 4. **No leading whitespace, no trailing whitespace.** Never indent a caption
    line to make it look aligned in your editor — the indent ships.
 5. **Hashtags live inside the caption**, as the last block after an empty line.
@@ -54,7 +56,7 @@ on it alone.
 6. **No URL in Instagram or TikTok captions.** Instagram doesn't linkify caption
    URLs, and TikTok penalizes (and has banned) posts with links in the caption.
    Write "link in bio" / "link in profile" instead. URLs are fine on every other
-   network.
+   network (Facebook, LinkedIn, Threads, X, Bluesky, Discord, Telegram…).
 
 ## Per-platform limits and behavior
 
@@ -70,10 +72,11 @@ Limits below are the ones PosteAhora enforces (`PLATFORM_CONFIG`).
 | LinkedIn | 3000 | Collapsed behind "see more" after ~3 lines → front-load the hook. Empty lines render well. |
 | Facebook | 63206 | Long captions fine; a full URL is allowed and expands into a preview. |
 | YouTube | 5000 | Description field; only the first ~2 lines show under the video. |
-| Discord | 2000 | The one platform where Markdown works. |
+| Discord | 2000 | Markdown works here. |
 | Mastodon | 500 (default) | Your connected instance's own limit wins — it's read when you connect. |
+| Telegram | 4096 text / **1024 with media** | Attaching media turns the text into a caption and drops the cap to 1024. |
 | Pinterest | 800 | The Pin description; the title is a separate field (≤100). |
-| Google Business | 1500 | The Local Post summary. One photo, no video; events/offers and a CTA button are API/MCP-only. |
+| Google Business | 1500 | The Local Post summary. One photo, no video. `platformOptions.google_business.topicType` is `STANDARD` (default), `EVENT` or `OFFER`; EVENT and OFFER also need an event title + start/end dates. |
 
 ## Per-platform captions
 
@@ -88,9 +91,9 @@ X or Bluesky are involved), pass overrides instead of truncating:
     "twitter": "a version under 280 chars"
   },
   "accountMappings": [
-    { "platform": "instagram", "accountId": "…" },
-    { "platform": "threads", "accountId": "…" },
-    { "platform": "twitter", "accountId": "…" }
+    { "platform": "instagram" },
+    { "platform": "threads" },
+    { "platform": "twitter" }
   ]
 }
 ```
