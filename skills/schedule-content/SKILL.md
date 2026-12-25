@@ -14,27 +14,46 @@ Use this when the user wants real posts created, scheduled, or published across
 their connected social accounts. This skill **can publish**, so confirm before
 anything goes live (see Guardrails).
 
-## Always do first
-1. Call **`list_accounts`**. This returns the accounts in the connector's/key's
-   workspace (a connector or key is bound to one workspace). You need each
-   account's `id` to target a channel — the API refuses to publish without an
-   explicit `accountId`. Never guess or reuse an id across platforms. Ids also
-   change when an account is reconnected, so fetch them fresh every run rather
-   than reusing ids from earlier in the conversation.
-2. If the user has no connected account for a requested platform, tell them and
-   skip that channel — don't invent one.
-3. Publishing needs a **member+ role** in that workspace. If a create/schedule/
-   publish call returns `403`, the connector/key is view-only — tell the user
-   they need write access (or a key from a workspace where they can post).
+## Never ask the user for ids
+
+People name things the way they see them: "my Instagram", "@maria.shop",
+"tomorrow at 10", "the Education category", "my Recipes board", "my latest
+post". PosteAhora resolves those names itself, so pass them through instead of
+asking for an account id, a post id, a UTC time or a category number.
+
+- **Channels by platform.** A channel is `{ "platform": "instagram" }` when one
+  account on that platform is connected, or `{ "platform": "instagram",
+  "username": "@maria.shop" }` when there are several. An explicit `accountId`
+  still works but is never required.
+- **Ambiguity comes back as a question.** With several accounts on a platform
+  and no `username`, the call fails with a `400` that lists the choices
+  (`@handle (accountId …)`). Relay that list to the user, ask which one, and
+  retry with their answer as `username`. Never pick one yourself.
+- **`list_accounts`** is for showing the user what is connected. You don't need
+  to call it before posting.
+- **Workspaces.** An API key covers one workspace; a connector can cover several
+  (usually separate brands or clients). When it does, pass `workspace` (name or
+  id) on every call, ask the user which one if they haven't said, and name the
+  workspace when you report back.
+- If the user has no connected account for a requested platform, the call says
+  so: tell them and skip that channel — don't invent one.
+- Publishing needs a **member+ role** in that workspace. If a create/schedule/
+  publish call returns `403`, the connector/key is view-only — tell the user
+  they need write access (or a key from a workspace where they can post).
 
 ## Inputs to gather (ask only what's missing)
 - **What to post** — caption/body. Offer to draft it if the user is vague.
-- **Which channels** — map each to an `accountId` from `list_accounts`.
-- **When** — now, or a specific date/time. Assume the user's local timezone;
-  scheduled times must be in the future (ISO 8601).
-- **Media** (optional) — the user's file, or one you generate for them. Either
-  way it goes through **`create_upload_url`** → `PUT` the bytes → use the
-  returned `publicUrl` in `mediaUrls`. Never fabricate media URLs. Aspect ratios,
+- **Which channels** — the platforms the user names, plus the handle only when
+  they have several accounts on one platform (the API tells you when).
+- **When** — now, or a date/time in the user's own words. Pass it as a local
+  wall-clock time without an offset (`"2026-12-05T10:00"`): PosteAhora reads it
+  in the user's PosteAhora time zone, or in `timezone` (IANA, e.g.
+  `"Europe/Madrid"`) when the user names another zone. Don't convert to UTC
+  yourself. It must be in the future.
+- **Media** (optional) — a public link goes straight into `mediaUrls`. A file you
+  hold or generate goes through **`create_upload_url`** → `PUT` the bytes → use
+  the returned `publicUrl`. In ChatGPT, pass a file from the conversation as
+  `file` to **`media_import_url`**. Never fabricate media URLs. Aspect ratios,
   per-platform limits and the generation workflow are in
   [references/media.md](references/media.md).
 - **Theme** (optional) — if the account has a voice/pillars file, read it first so
@@ -54,7 +73,8 @@ the short version:
 - Emit **real line breaks** in the tool argument. A backslash-n written as an
   escape sequence publishes a visible `\n`.
 - **No Markdown** — `**bold**`, `- bullets`, `#headings` and `[links](url)` all
-  render literally. Use emoji or numbers for bullets. (Discord is the exception.)
+  render literally. Use emoji or numbers for bullets. (Discord and Dev.to are the
+  exceptions.)
 - **Hashtags go inside the caption**, as the last block. The separate `hashtags`
   field is stored but never published — hashtags passed there vanish.
 - **No URL in Instagram or TikTok captions** — use "link in bio". URLs are fine
@@ -86,17 +106,26 @@ the targeted platforms.
 
 ## Steps
 1. Build the plan: for each post, the caption, the target channels
-   (`accountMappings: [{ platform, accountId }]`), any `mediaUrls`, and the time.
+   (`accountMappings: [{ "platform": "instagram" }, { "platform": "threads" }]`,
+   adding `username` only where needed), any `mediaUrls`, and the time.
 2. **Show the full plan and get an explicit "yes"** before creating anything.
    Render each caption **exactly as it will publish** — real line breaks, real
    blank lines — so the user approves the actual spacing, not a one-line preview.
    List channels and times alongside it.
 3. Create each post:
    - **Publish now:** `create_post` with `status: "published"`.
-   - **Schedule:** `schedule_post` with `scheduledAt` (future ISO 8601).
+   - **Schedule:** `schedule_post` with `scheduledAt` (the user's local time,
+     plus `timezone` if they named a zone).
    - **Draft only:** `create_post` with `status: "draft"`.
-4. After creating, confirm with `list_posts` or `get_post_status` and report back:
-   what was scheduled/published, to which channels, at what time.
+4. **Confirm the time back.** The response echoes `scheduledAt` in UTC and the
+   `timeZone` it was read in. Tell the user the time in that zone ("Friday 10:00,
+   Europe/Madrid") so a wrong zone is caught now, not after the post goes out.
+5. **Watch for `pending_approval`.** If the workspace reviews posts, the reply's
+   status is `pending_approval`: nothing goes out until a reviewer approves it.
+   Tell the user it is waiting. Never call `approve_post` unless they ask.
+6. After creating, confirm with `list_posts` (filter by `status`, `platform` or
+   `accountId`) or `get_post_status` and report back: what was
+   scheduled/published, to which channels, at what time.
 
 ## Platform gotchas
 
@@ -104,11 +133,11 @@ the targeted platforms.
   `accountMappings` becomes **one post row per platform** when scheduled or
   published — seeing N rows for N channels is correct, not a duplicate. Drafts
   are the exception: a draft stays a single row and fans out only when published.
-- **TikTok needs `platformOptions`.** Omit them entirely and the dispatcher falls
-  back to safe defaults — `privacyLevel: "SELF_ONLY"` — so the post publishes
-  **privately** and nobody sees it. Send the object but leave out `privacyLevel`
-  and it fails with `Privacy level "undefined"`. Keys are camelCase; snake_case
-  is silently ignored:
+- **TikTok needs an audience.** Always set `privacyLevel`, and ask the user when
+  they haven't said who should see the post. Leave out `platformOptions.tiktok`
+  and the post can publish **privately** (`SELF_ONLY`), where nobody sees it; send
+  the object without `privacyLevel` and it takes the account's widest audience,
+  usually public. Use camelCase keys:
   ```json
   { "tiktok": { "privacyLevel": "PUBLIC_TO_EVERYONE", "photoTitle": "≤90 chars",
                 "disableComment": false, "disableDuet": false,
@@ -120,24 +149,59 @@ the targeted platforms.
   already carries its own audio.
 - **TikTok media.** Pass `mediaType` explicitly (`"image"` or `"video"`) — it
   decides the photo vs video endpoint. Photos must be **JPEG**; PNG fails with
-  `file_format_check_failed`. TikTok also verifies URL ownership, so the media
-  must be hosted by PosteAhora: `create_upload_url` → `PUT` the bytes → use the
-  returned `publicUrl`. The presigned URL expires in 300 seconds, so upload
-  immediately after requesting it.
+  `file_format_check_failed`. TikTok only accepts media hosted by PosteAhora: an
+  uploaded file already is, and a public link in `mediaUrls` is copied for you.
 - **TikTok publishes asynchronously.** Right after its scheduled time the status
   stays `queued` for a few minutes. That is normal — don't report it as a failure
   or retry it; check again with `get_post_status`.
+- **YouTube needs a title** (`title`, ≤100 characters), a category and
+  `platformOptions.youtube.madeForKids` (`true`/`false`). Ask the user about
+  `madeForKids`; don't guess it.
+- **YouTube and Pinterest options by name.** `platformOptions.youtube.categoryId`
+  takes the category name (`"Education"`, `"Gaming"`, `"People & Blogs"`) as
+  well as the number. A Pin needs a board: pass `platformOptions.pinterest.boardName`
+  as the user says it (exact name, else a unique prefix) and PosteAhora looks up
+  the `boardId`; if no board matches, the error says so — ask the user.
+- **Saved settings.** An account's saved defaults (Pinterest board, YouTube
+  category, privacy and made-for-kids, TikTok interactions) fill in what you leave
+  out; TikTok `privacyLevel` is never saved. To use a preset the user names on
+  Instagram, YouTube or TikTok, pass `presets: { "youtube": "Kids channel" }`;
+  `list_presets` shows what exists.
 - **Verify what landed.** After scheduling, confirm each post's status. A post
   still sitting in `scheduled` with empty `platform_results` well past its
   `scheduledAt` did not go out — surface it to the user rather than assuming it
   will catch up.
 
+## Auto-reply rules (automations)
+
+`create_automation` sets up a comment or DM auto-reply on an Instagram, Facebook
+Page, Threads, Bluesky or Mastodon account. Same naming rules as posts:
+
+- Name the account as `platform` (+ `username` when there are several on it);
+  `connectedAccountId` is optional.
+- To limit a comment rule to particular posts, pass `posts` with what the user
+  said: `["latest"]` for the account's newest post, the post link they pasted
+  (any form — `/p/`, `/reel/`, share links), or a network post id. PosteAhora
+  finds each one among the account's recent posts and sets `mediaScope:
+  "selected"` + `mediaIds` itself; the response's `posts` shows which post each
+  entry matched — tell the user which post the rule is on.
+- `list_account_media` lists an account's recent posts as the network has them
+  (including ones published outside PosteAhora), for when the user wants to pick
+  from a list. It needs the account's id from `list_accounts`. The ids it returns
+  are the network's own, not `list_posts` ids.
+- Threads supports only public replies and hiding comments; Bluesky and Mastodon
+  only public replies. DMs work on Instagram and Facebook Pages.
+
+Confirm the rule (account, trigger keywords, reply text, which posts) with the
+user before creating it — it answers real people.
+
 ## Guardrails
 - **Publishing is irreversible and outward-facing** — always confirm the final
   plan with the user before calling `create_post`/`schedule_post` with a
   publish/schedule status. When unsure, create a `draft` and ask.
-- Require an explicit `accountId` per channel (from `list_accounts`). Hard-stop if
-  missing; do not fall back to "the first connected account".
+- Never choose between accounts for the user. When a platform has several and
+  the user didn't say which, ask (the API's `400` gives you the list) — don't
+  fall back to "the first connected account".
 - Never invent media URLs, stats, or claims in captions.
 - Respect each platform's limits — offer a per-platform caption via
   `platformCaptions` instead of silently truncating.
